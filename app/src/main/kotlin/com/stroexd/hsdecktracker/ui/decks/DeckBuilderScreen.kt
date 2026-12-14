@@ -25,8 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +37,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -45,6 +48,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,7 +60,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import com.stroexd.hsdecktracker.R
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -64,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import com.stroexd.hsdecktracker.AppContainer
+import com.stroexd.hsdecktracker.R
 import com.stroexd.hsdecktracker.core.cards.Card
 import com.stroexd.hsdecktracker.core.cards.CardFilter
 import com.stroexd.hsdecktracker.core.cards.CardSearch
@@ -73,25 +77,25 @@ import com.stroexd.hsdecktracker.core.collection.CraftingCalculator
 import com.stroexd.hsdecktracker.core.deck.Deck
 import com.stroexd.hsdecktracker.core.deck.DeckAnalysis
 import com.stroexd.hsdecktracker.core.deck.DeckSource
+import com.stroexd.hsdecktracker.overlay.OverlayLauncher
 import com.stroexd.hsdecktracker.ui.LocalAppContainer
-import com.stroexd.hsdecktracker.ui.defaultDeckName
-import com.stroexd.hsdecktracker.ui.label
-import com.stroexd.hsdecktracker.ui.labelRes
-import com.stroexd.hsdecktracker.ui.localized
 import com.stroexd.hsdecktracker.ui.Routes
 import com.stroexd.hsdecktracker.ui.components.CardTile
 import com.stroexd.hsdecktracker.ui.components.ChipRow
 import com.stroexd.hsdecktracker.ui.components.CollectionCardDialog
 import com.stroexd.hsdecktracker.ui.components.ConfirmDialog
-import com.stroexd.hsdecktracker.ui.components.CraftSummaryCard
 import com.stroexd.hsdecktracker.ui.components.DeckSummaryCard
-import com.stroexd.hsdecktracker.ui.components.DustLabel
 import com.stroexd.hsdecktracker.ui.components.IssuesCard
 import com.stroexd.hsdecktracker.ui.components.ManaGem
 import com.stroexd.hsdecktracker.ui.components.SearchField
+import com.stroexd.hsdecktracker.ui.defaultDeckName
+import com.stroexd.hsdecktracker.ui.label
+import com.stroexd.hsdecktracker.ui.labelRes
+import com.stroexd.hsdecktracker.ui.localized
 import com.stroexd.hsdecktracker.ui.rememberComputed
 import com.stroexd.hsdecktracker.ui.theme.HsColors
 import com.stroexd.hsdecktracker.ui.theme.uiColor
+import com.stroexd.hsdecktracker.ui.toast
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -109,22 +113,36 @@ class DeckBuilderViewModel(
     private var original: Deck = existing ?: Deck(
         name = defaultName(initialClass ?: HsClass.MAGE),
         heroClass = initialClass ?: HsClass.MAGE,
-        format = initialFormat ?: GameFormat.STANDARD,
+        format = initialFormat ?: GameFormat.WILD,
         source = DeckSource.USER,
     )
     private val _draft = MutableStateFlow(original)
     val draft: StateFlow<Deck> = _draft.asStateFlow()
 
+    private val addHistory = mutableStateListOf<Int>()
+    val canUndo: Boolean get() = addHistory.isNotEmpty()
+
     val isNew: Boolean get() = existing == null
     val isDirty: Boolean get() = _draft.value != original
 
-    fun add(card: Card) {
+    fun add(card: Card, arenaMode: Boolean = true) {
         _draft.update { deck ->
             val current = deck.cards[card.dbfId] ?: 0
             val db = container.cards.db
-            val limit = DeckAnalysis.expectedSize(deck.cards + (card.dbfId to 1), db)
-            if (current >= card.maxCopies || deck.cardCount >= limit) deck else deck.withCard(card.dbfId, 1)
+            val limit = if (arenaMode) 30 else DeckAnalysis.expectedSize(deck.cards + (card.dbfId to 1), db)
+            val maxCopies = if (arenaMode) 30 else card.maxCopies
+            if (current >= maxCopies || deck.cardCount >= limit) {
+                deck
+            } else {
+                addHistory.add(card.dbfId)
+                deck.withCard(card.dbfId, 1)
+            }
         }
+    }
+
+    fun undoLastAdd() {
+        val lastDbfId = addHistory.removeLastOrNull() ?: return
+        _draft.update { it.withCard(lastDbfId, -1) }
     }
 
     fun remove(dbfId: Int) = _draft.update { it.withCard(dbfId, -1) }
@@ -164,17 +182,17 @@ fun DeckBuilderScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var costs by remember { mutableStateOf(emptySet<Int>()) }
     var showAllClasses by rememberSaveable { mutableStateOf(false) }
-    var onlyOwned by rememberSaveable { mutableStateOf(false) }
+    var arenaMode by rememberSaveable { mutableStateOf(true) }
     var confirmLeave by remember { mutableStateOf(false) }
     var detailCard by remember { mutableStateOf<Card?>(null) }
 
-    val candidates by rememberComputed(db, query, costs, showAllClasses, deck.heroClass, deck.format, onlyOwned, collection, settings, initial = emptyList<Card>()) {
+    val candidates by rememberComputed(db, query, costs, showAllClasses, deck.heroClass, deck.format, arenaMode, collection, settings, initial = emptyList<Card>()) {
         val filter = CardFilter(
             query = query,
             classes = if (showAllClasses) emptySet() else setOf(deck.heroClass, HsClass.NEUTRAL),
             costs = costs,
-            format = deck.format,
-            ownership = if (onlyOwned) com.stroexd.hsdecktracker.core.cards.Ownership.OWNED else com.stroexd.hsdecktracker.core.cards.Ownership.ALL,
+            format = if (arenaMode) GameFormat.WILD else deck.format,
+            ownership = com.stroexd.hsdecktracker.core.cards.Ownership.ALL,
         )
         CardSearch.filter(db.deckCards, filter, settings.formatRules, collection, settings.collectionOptions)
             .sortedWith(compareBy<Card>({ it.isNeutral }, { it.cost }, { it.name }))
@@ -182,7 +200,9 @@ fun DeckBuilderScreen(
     val analysis = remember(deck, db, collection, settings.coreSetOwned) {
         CraftingCalculator.analyze(deck.cards, deck.sideboards, collection, db, settings.collectionOptions)
     }
-    val expected = remember(deck.cards, db) { DeckAnalysis.expectedSize(deck.cards, db) }
+    val expected = remember(deck.cards, db, arenaMode) {
+        if (arenaMode) 30 else DeckAnalysis.expectedSize(deck.cards, db)
+    }
 
     fun leave() {
         if (vm.isDirty) confirmLeave = true else navController.popBackStack()
@@ -192,11 +212,16 @@ fun DeckBuilderScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(if (vm.isNew) R.string.new_deck else R.string.edit_deck)) },
+                title = { Text(if (arenaMode) "투기장 덱 기록" else stringResource(if (vm.isNew) R.string.new_deck else R.string.edit_deck)) },
                 navigationIcon = {
                     IconButton(onClick = { leave() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
                 },
                 actions = {
+                    if (vm.canUndo) {
+                        IconButton(onClick = { vm.undoLastAdd() }) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = stringResource(R.string.undo))
+                        }
+                    }
                     IconButton(onClick = {
                         scope.launch {
                             val saved = vm.save()
@@ -210,41 +235,53 @@ fun DeckBuilderScreen(
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(deck.heroClass.uiColor))
-                    Spacer(Modifier.width(8.dp))
                     Text(
                         stringResource(R.string.cards_of, deck.cardCount, expected),
                         fontWeight = FontWeight.Bold,
                         color = if (deck.cardCount == expected) HsColors.Win else MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.weight(1f))
-                    if (!collection.isEmpty && !analysis.isComplete) {
-                        Text(stringResource(R.string.missing_prefix), style = MaterialTheme.typography.labelMedium)
-                        DustLabel(analysis.dustCost)
-                        Spacer(Modifier.width(12.dp))
-                    }
-                    Button(onClick = {
+                    OutlinedButton(onClick = {
                         scope.launch {
                             val saved = vm.save()
                             navController.popBackStack()
                             if (deckId == null) navController.navigate(Routes.deck(saved.id))
                         }
                     }) { Text(stringResource(R.string.save)) }
+                    Button(onClick = {
+                        scope.launch {
+                            val saved = vm.save()
+                            container.tracker.start(saved)
+                            if (!OverlayLauncher.canDrawOverlays(context)) {
+                                context.toast(context.getString(R.string.overlay_permission_hint))
+                                OverlayLauncher.requestOverlayPermission(context)
+                            } else {
+                                OverlayLauncher.start(context)
+                            }
+                            navController.popBackStack()
+                        }
+                    }) {
+                        Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("오버레이 시작")
+                    }
                 }
             }
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(stringResource(R.string.cards)) })
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("카드 선택 (탭=추가)") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(stringResource(R.string.deck_with_count, deck.cardCount)) })
             }
             if (tab == 0) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    SearchField(query, { query = it }, placeholder = stringResource(R.string.card_search_placeholder))
+                    SearchField(query, { query = it }, placeholder = "투기장 카드 이름 검색 …")
                 }
                 ChipRow(
                     options = (0..7).toList(),
@@ -253,16 +290,24 @@ fun DeckBuilderScreen(
                     onClick = { c -> costs = if (c in costs) costs - c else costs + c },
                 )
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = showAllClasses, onClick = { showAllClasses = !showAllClasses }, label = { Text(stringResource(R.string.all_classes)) })
-                    FilterChip(selected = onlyOwned, onClick = { onlyOwned = !onlyOwned }, label = { Text(stringResource(R.string.only_owned)) })
+                    FilterChip(
+                        selected = arenaMode,
+                        onClick = { arenaMode = !arenaMode },
+                        label = { Text("투기장 (중복 무제한)") },
+                    )
+                    FilterChip(
+                        selected = showAllClasses,
+                        onClick = { showAllClasses = !showAllClasses },
+                        label = { Text(stringResource(R.string.all_classes)) },
+                    )
                 }
                 LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
                     items(candidates, key = { it.dbfId }) { card ->
                         BuilderCardRow(
                             card = card,
                             inDeck = deck.cards[card.dbfId] ?: 0,
-                            owned = if (collection.isEmpty) null else CraftingCalculator.ownedCopies(card, collection, settings.collectionOptions),
-                            onAdd = { vm.add(card) },
+                            arenaMode = arenaMode,
+                            onAdd = { vm.add(card, arenaMode = arenaMode) },
                             onInfo = { detailCard = card },
                         )
                     }
@@ -278,16 +323,17 @@ fun DeckBuilderScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            ChipRow(
-                                options = listOf(GameFormat.STANDARD, GameFormat.WILD, GameFormat.TWIST),
-                                isSelected = { it == deck.format },
-                                label = { context.getString(it.labelRes()) },
-                                onClick = vm::setFormat,
-                                contentPadding = PaddingValues(0.dp),
-                            )
-                            IssuesCard(remember(deck, db, settings.standardSetOverrides) { DeckAnalysis.validate(deck, db, settings.formatRules) })
+                            if (!arenaMode) {
+                                ChipRow(
+                                    options = listOf(GameFormat.STANDARD, GameFormat.WILD, GameFormat.TWIST),
+                                    isSelected = { it == deck.format },
+                                    label = { context.getString(it.labelRes()) },
+                                    onClick = vm::setFormat,
+                                    contentPadding = PaddingValues(0.dp),
+                                )
+                                IssuesCard(remember(deck, db, settings.standardSetOverrides) { DeckAnalysis.validate(deck, db, settings.formatRules) })
+                            }
                             DeckSummaryCard(remember(deck.cards, db) { DeckAnalysis.summary(deck.cards, db) }, expected)
-                            CraftSummaryCard(analysis, collection.isEmpty, collection.dust, onCardClick = { detailCard = it })
                         }
                     }
                     val entries = DeckAnalysis.entries(deck.cards, db)
@@ -297,14 +343,14 @@ fun DeckBuilderScreen(
                             name = entry.name,
                             cost = entry.cost,
                             count = entry.count,
-                            missing = analysis.missing.firstOrNull { it.dbfId == entry.dbfId }?.missing ?: 0,
+                            missing = if (arenaMode) 0 else (analysis.missing.firstOrNull { it.dbfId == entry.dbfId }?.missing ?: 0),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                             onClick = entry.card?.let { card -> { detailCard = card } },
                             trailing = {
                                 Row {
                                     IconButton(onClick = { vm.remove(entry.dbfId) }) { Icon(Icons.Filled.Remove, contentDescription = stringResource(R.string.remove)) }
                                     entry.card?.let { card ->
-                                        IconButton(onClick = { vm.add(card) }) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add)) }
+                                        IconButton(onClick = { vm.add(card, arenaMode = arenaMode) }) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add)) }
                                     }
                                 }
                             },
@@ -330,7 +376,7 @@ fun DeckBuilderScreen(
 }
 
 @Composable
-private fun BuilderCardRow(card: Card, inDeck: Int, owned: Int?, onAdd: () -> Unit, onInfo: () -> Unit) {
+private fun BuilderCardRow(card: Card, inDeck: Int, arenaMode: Boolean, onAdd: () -> Unit, onInfo: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -350,14 +396,6 @@ private fun BuilderCardRow(card: Card, inDeck: Int, owned: Int?, onAdd: () -> Un
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (owned != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        stringResource(R.string.owned_of, minOf(owned, card.maxCopies), card.maxCopies),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (owned >= card.maxCopies) HsColors.Win else if (owned > 0) HsColors.Warning else HsColors.Loss,
-                    )
-                }
             }
         }
         if (inDeck > 0) {
@@ -370,7 +408,7 @@ private fun BuilderCardRow(card: Card, inDeck: Int, owned: Int?, onAdd: () -> Un
             }
             Spacer(Modifier.width(6.dp))
         }
-        FilledTonalIconButton(onClick = onAdd, enabled = inDeck < card.maxCopies) {
+        FilledTonalIconButton(onClick = onAdd, enabled = arenaMode || inDeck < card.maxCopies) {
             Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add))
         }
     }
