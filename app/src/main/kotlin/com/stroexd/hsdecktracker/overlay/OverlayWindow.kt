@@ -20,7 +20,7 @@ class OverlayWindow(
     private val context: Context,
     private val windowType: Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
     private val onClose: () -> Unit = {},
-    private val touchPassthrough: Boolean = true,
+    private val touchPassthrough: Boolean = false,
 ) {
     private val windowManager: WindowManager =
         context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
