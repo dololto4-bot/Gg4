@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.stroexd.hsdecktracker.R
-import com.stroexd.hsdecktracker.appContainer
 import com.stroexd.hsdecktracker.core.cards.CardType
 import com.stroexd.hsdecktracker.core.cards.GameFormat
 import com.stroexd.hsdecktracker.core.cards.HsClass
@@ -29,22 +28,25 @@ import com.stroexd.hsdecktracker.core.stats.ResultFilter
 import com.stroexd.hsdecktracker.core.vision.VisionGameTracker
 import java.util.Locale
 
-/** The app follows the Hearthstone client language instead of the device language. */
-fun Context.withLocale(locale: Locale): Context {
+private val KOREAN_LOCALE: Locale = Locale.KOREAN
+
+/** 앱 전체를 한국어 로케일로 고정합니다. */
+fun Context.withLocale(locale: Locale = KOREAN_LOCALE): Context {
+    val targetLocale = KOREAN_LOCALE
+    Locale.setDefault(targetLocale)
     val config = Configuration(resources.configuration).apply {
-        setLocale(locale)
-        setLayoutDirection(locale)
+        setLocale(targetLocale)
+        setLayoutDirection(targetLocale)
     }
-    // A wrapper (instead of createConfigurationContext) keeps the activity reachable for launchers
     return ContextThemeWrapper(this, R.style.Theme_HsDeckTracker).apply { applyOverrideConfiguration(config) }
 }
 
-fun Context.localized(): Context = withLocale(appContainer.appLocale.value)
+fun Context.localized(): Context = withLocale(KOREAN_LOCALE)
 
 @Composable
-fun ProvideAppLocale(locale: Locale, content: @Composable () -> Unit) {
+fun ProvideAppLocale(locale: Locale = KOREAN_LOCALE, content: @Composable () -> Unit) {
     val base = LocalContext.current
-    val localized = remember(base, locale) { base.withLocale(locale) }
+    val localized = remember(base) { base.withLocale(KOREAN_LOCALE) }
     CompositionLocalProvider(
         LocalContext provides localized,
         LocalConfiguration provides localized.resources.configuration,
@@ -210,7 +212,7 @@ fun defaultDeckName(context: Context): (HsClass) -> String = { cls ->
     context.getString(R.string.default_deck_name, context.getString(cls.labelRes()))
 }
 
-/** Localized words a match can be found by (class and result names). */
+/** 전적 검색용 라벨(직업 및 결과명). */
 fun matchSearchLabels(context: Context): (com.stroexd.hsdecktracker.core.stats.MatchRecord) -> String = { m ->
     listOf(m.playerClass.labelRes(), m.opponentClass.labelRes(), m.result.labelRes()).joinToString(" ") { context.getString(it) }
 }
