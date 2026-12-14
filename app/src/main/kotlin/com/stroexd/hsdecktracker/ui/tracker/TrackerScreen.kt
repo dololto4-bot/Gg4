@@ -90,6 +90,7 @@ fun TrackerScreen(navController: NavHostController) {
                         title = stringResource(
                             if (recognition.active) R.string.waiting_for_game else R.string.track_automatically,
                         ),
+                        message = "",
                         actions = if (recognition.active) {
                             null
                         } else {
