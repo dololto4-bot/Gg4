@@ -543,4 +543,27 @@
     <string name="open_accessibility">접근성 설정 열기</string>
     <string name="open_app_info">앱 정보</string>
     <string name="use_screen_sharing">화면 공유 사용</string>
+
+    <!-- 누락되었던 21개 문자열 -->
+    <string name="last_game_saved">최근 게임 저장됨: %1$s vs %2$s</string>
+    <string name="overlay_side">오버레이 위치</string>
+    <string name="side_left">왼쪽</string>
+    <string name="side_right">오른쪽</string>
+    <string name="show_overlay">오버레이 표시</string>
+    <string name="auto_updates">자동 업데이트</string>
+    <string name="auto_updates_hint">새 버전이 있으면 자동으로 확인하고 다운로드합니다.</string>
+    <string name="app_up_to_date">최신 버전입니다</string>
+    <string name="app_update_installing">업데이트 설치 중 …</string>
+    <string name="app_update_not_now">나중에</string>
+    <string name="app_update_failed">업데이트 실패</string>
+    <string name="check_for_updates">업데이트 확인</string>
+    <string name="allow_installing_updates">업데이트 설치 허용</string>
+    <string name="tracker_status_short">%1$d/%2$d · %3$d턴</string>
+    <string name="tab_deck_short">덱</string>
+    <string name="tab_opponent_short">상대</string>
+    <string name="add_card_short">+ 카드</string>
+    <string name="played_short">사용됨</string>
+    <string name="updates_channel">앱 업데이트</string>
+    <string name="update_ready">업데이트 준비 완료</string>
+    <string name="update_ready_text">새 버전을 설치할 준비가 되었습니다.</string>
 </resources>
