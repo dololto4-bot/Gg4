@@ -20,12 +20,10 @@ class OverlayService : Service() {
 
     private var overlayWindow: OverlayWindow? = null
     private var mediaProjection: MediaProjection? = null
-    private var hasCapturePermission = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             mediaProjection = null
-            hasCapturePermission = false
         }
     }
 
@@ -34,11 +32,19 @@ class OverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
-        startAsForeground(useMediaProjectionType = false)
+        startAsForeground()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureNotificationChannel()
+        startAsForeground()
+
         if (intent?.action == OverlayLauncher.ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (!OverlayLauncher.canDrawOverlays(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -53,27 +59,21 @@ class OverlayService : Service() {
         }
 
         if (resultCode == Activity.RESULT_OK && resultData != null) {
-            hasCapturePermission = true
-            startAsForeground(useMediaProjectionType = true)
             setupMediaProjection(resultCode, resultData)
-        } else {
-            startAsForeground(useMediaProjectionType = hasCapturePermission)
-        }
-
-        if (!OverlayLauncher.canDrawOverlays(this)) {
-            stopSelf()
-            return START_NOT_STICKY
         }
 
         if (overlayWindow == null) {
             overlayWindow = OverlayWindow(
                 context = this,
-                onClose = {
-                    stopSelf()
-                },
+                onClose = { stopSelf() },
             )
         }
-        overlayWindow?.show()
+        runCatching {
+            overlayWindow?.show()
+        }.onFailure {
+            stopSelf()
+        }
+
         return START_STICKY
     }
 
@@ -88,7 +88,6 @@ class OverlayService : Service() {
             if (projection != null) {
                 projection.registerCallback(projectionCallback, null)
                 mediaProjection = projection
-                // TODO: 여기서 projection 을 넘겨 화면 캡처 루프(VirtualDisplay / ImageReader / OCR)를 시작하세요.
             }
         }
     }
@@ -99,41 +98,33 @@ class OverlayService : Service() {
             mediaProjection?.stop()
         }
         mediaProjection = null
-        hasCapturePermission = false
 
-        overlayWindow?.destroy()
+        runCatching {
+            overlayWindow?.destroy()
+        }
         overlayWindow = null
         super.onDestroy()
     }
 
-    private fun startAsForeground(useMediaProjectionType: Boolean) {
-        ensureNotificationChannel()
+    private fun startAsForeground() {
         val notification = buildNotification()
-        try {
+        runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val fgType = if (useMediaProjectionType) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                } else {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                }
-                startForeground(NOTIFICATION_ID, notification, fgType)
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val fgType = if (useMediaProjectionType) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                } else {
-                    0
-                }
-                if (fgType != 0) {
-                    startForeground(NOTIFICATION_ID, notification, fgType)
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+                )
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
-        } catch (_: Throwable) {
-            stopSelf()
         }
     }
 
