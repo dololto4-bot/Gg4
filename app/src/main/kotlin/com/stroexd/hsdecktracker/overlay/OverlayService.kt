@@ -47,7 +47,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
-        overlayWindow?.dismiss()
+        overlayWindow?.hide()
         overlayWindow = null
         super.onDestroy()
     }
