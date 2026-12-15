@@ -24,19 +24,21 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.stroexd.hsdecktracker.R
-import com.stroexd.hsdecktracker.appContainer
 import com.stroexd.hsdecktracker.ui.toast
 
 object OverlayLauncher {
     const val HEARTHSTONE_PACKAGE = "com.blizzard.wtcg.hearthstone"
     const val EXTRA_RESULT_CODE = "capture_result_code"
     const val EXTRA_RESULT_DATA = "capture_result_data"
+    const val ACTION_STOP = "com.stroexd.hsdecktracker.overlay.STOP"
 
     fun canDrawOverlays(context: Context): Boolean = Settings.canDrawOverlays(context)
 
     fun requestOverlayPermission(context: Context) {
-        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }
 
@@ -62,11 +64,9 @@ object OverlayLauncher {
     }
 }
 
-/** 접근성 서비스 없이 동작하도록 항상 false 반환 */
 @Composable
 fun rememberBackgroundTrackerEnabled(): Boolean = false
 
-/** 접근성 기반 백그라운드 트래킹 비활성화 (항상 일반 오버레이 + 화면 캡처 사용) */
 @Composable
 fun rememberBackgroundTracking(): Boolean = false
 
@@ -76,7 +76,9 @@ fun rememberTrackingStarter(launchGame: Boolean = true): () -> Unit {
     val currentLaunchGame by rememberUpdatedState(launchGame)
     var waitingForOverlayPermission by remember { mutableStateOf(false) }
 
-    val captureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    val captureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             OverlayLauncher.startWithCapture(context, result.resultCode, data)
@@ -88,24 +90,37 @@ fun rememberTrackingStarter(launchGame: Boolean = true): () -> Unit {
             context.toast(context.getString(R.string.hearthstone_not_installed))
         }
     }
+
     val requestCapture: () -> Unit = remember(context, captureLauncher) {
         {
-            if (context.appContainer.recognition.value.active) {
+            val manager = context.getSystemService(MediaProjectionManager::class.java)
+            if (manager != null) {
+                runCatching {
+                    captureLauncher.launch(manager.createScreenCaptureIntent())
+                }.onFailure {
+                    OverlayLauncher.start(context)
+                    if (currentLaunchGame) OverlayLauncher.launchHearthstone(context)
+                }
+            } else {
                 OverlayLauncher.start(context)
                 if (currentLaunchGame) OverlayLauncher.launchHearthstone(context)
-            } else {
-                val manager = context.getSystemService(MediaProjectionManager::class.java)
-                captureLauncher.launch(manager.createScreenCaptureIntent())
             }
         }
     }
-    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
         requestCapture()
     }
+
     val proceed: () -> Unit = remember(context, notificationLauncher, requestCapture) {
         {
-            if (Build.VERSION.SDK_INT >= 33 &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
             ) {
                 notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
@@ -117,7 +132,10 @@ fun rememberTrackingStarter(launchGame: Boolean = true): () -> Unit {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, proceed) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && waitingForOverlayPermission && OverlayLauncher.canDrawOverlays(context)) {
+            if (event == Lifecycle.Event.ON_RESUME &&
+                waitingForOverlayPermission &&
+                OverlayLauncher.canDrawOverlays(context)
+            ) {
                 waitingForOverlayPermission = false
                 proceed()
             }
@@ -130,7 +148,6 @@ fun rememberTrackingStarter(launchGame: Boolean = true): () -> Unit {
         {
             if (!OverlayLauncher.canDrawOverlays(context)) {
                 waitingForOverlayPermission = true
-                context.toast(context.getString(R.string.overlay_permission_hint))
                 OverlayLauncher.requestOverlayPermission(context)
             } else {
                 proceed()
